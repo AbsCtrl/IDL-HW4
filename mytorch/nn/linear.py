@@ -28,11 +28,12 @@ class Linear:
         Handles arbitrary batch dimensions like PyTorch
         """
         # TODO: Implement forward pass
-        
         # Store input for backward pass
+        self.input_shape = A.shape
         self.A = A
-        
-        raise NotImplementedError
+        A_flatten = A.reshape(-1, A.shape[-1])
+        Z_flatten = A_flatten @ self.W.T + self.b
+        return Z_flatten.reshape(*self.input_shape[:-1], -1)
 
     def backward(self, dLdZ):
         """
@@ -40,12 +41,13 @@ class Linear:
         :return: Gradient of loss wrt input A (*, in_features)
         """
         # TODO: Implement backward pass
-
         # Compute gradients
-        self.dLdA = NotImplementedError
-        self.dLdW = NotImplementedError
-        self.dLdb = NotImplementedError
-        self.dLdA = NotImplementedError
+        dLdZ_flatten = dLdZ.reshape(-1, dLdZ.shape[-1])
+        A_flatten = self.A.reshape(-1, self.A.shape[-1])
+        self.dLdW = dLdZ_flatten.T @ A_flatten
+        self.dLdb = dLdZ_flatten.sum(axis=0)
+        dLdA_flatten = dLdZ_flatten @ self.W
+        self.dLdA = dLdA_flatten.reshape(self.input_shape)
         
         # Return gradient of loss wrt input
-        raise NotImplementedError
+        return self.dLdA

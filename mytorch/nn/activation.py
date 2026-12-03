@@ -21,8 +21,10 @@ class Softmax:
             raise ValueError("Dimension to apply softmax to is greater than the number of dimensions in Z")
         
         # TODO: Implement forward pass
-        self.A = NotImplementedError
-        raise NotImplementedError
+        shifted = Z - np.max(Z, axis=self.dim, keepdims=True)
+        exp = np.exp(shifted)
+        self.A = exp / np.sum(exp, axis=self.dim, keepdims=True)
+        return self.A
 
     def backward(self, dLdA):
         """
@@ -30,8 +32,8 @@ class Softmax:
         :return: Gradient of loss with respect to activation input
         """
         # TODO: Implement backward pass
-
-        raise NotImplementedError
- 
+        summation = np.sum(dLdA * self.A, axis=self.dim, keepdims=True)
+        dLdZ = self.A * (dLdA - summation)
+        return dLdZ
 
     

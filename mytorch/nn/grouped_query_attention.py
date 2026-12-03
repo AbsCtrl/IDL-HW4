@@ -41,16 +41,16 @@ class GroupedQueryAttention:
         # TODO: Implement the attention layer and the projections
 
         # Initialize your scaled dot product attention layer
-        self.attention = NotImplementedError
+        self.attention = ScaledDotProductAttention()
 
         # Initialize your linear layers
         # Query is projected to embed_dim, but key and value are compact:
         # they carry num_kv_heads heads instead of num_heads.
         # What output size does that give the key and value projections?
-        self.q_proj   = NotImplementedError
-        self.k_proj   = NotImplementedError
-        self.v_proj   = NotImplementedError
-        self.out_proj = NotImplementedError
+        self.q_proj   = Linear(embed_dim, embed_dim)
+        self.k_proj   = Linear(embed_dim, num_kv_heads * self.head_dim)
+        self.v_proj   = Linear(embed_dim, num_kv_heads * self.head_dim)
+        self.out_proj = Linear(embed_dim, embed_dim)
 
     def init_weights(
         self,
@@ -98,33 +98,33 @@ class GroupedQueryAttention:
         self.E = query.shape[2]
 
         # Project inputs
-        q = NotImplementedError
-        k = NotImplementedError
-        v = NotImplementedError
+        q = self.q_proj.forward(query)
+        k = self.k_proj.forward(key)
+        v = self.v_proj.forward(value)
 
         # Reshape for multiple heads
         # Query and key/value do not use the same head count here
-        q = NotImplementedError
-        k = NotImplementedError
-        v = NotImplementedError
+        q = self._split_heads(q, self.num_heads)
+        k = self._split_heads(k, self.num_kv_heads)
+        v = self._split_heads(v, self.num_kv_heads)
 
         # Repeat key/value heads for their query groups
-        k = NotImplementedError
-        v = NotImplementedError
+        k = self._repeat_kv(k)
+        v = self._repeat_kv(v)
 
         # Combine padding and causal masks
-        mask = NotImplementedError
+        mask = self._merge_masks(key_padding_mask, attn_mask)
 
         # Apply attention
-        attn_outputs = NotImplementedError
+        attn_outputs = self.attention.forward(q, k, v, mask=mask)
 
         # Merge heads
-        attn_output = NotImplementedError
+        attn_output = self._concat_heads(attn_outputs)
 
         # Final projection
-        output = NotImplementedError
+        output = self.out_proj.forward(attn_output)
 
-        raise NotImplementedError
+        return output
 
     def backward(
         self,
@@ -137,29 +137,29 @@ class GroupedQueryAttention:
         # TODO: Implement backward pass
 
         # Backpropagate through output projection
-        d_attn_output = NotImplementedError
+        d_attn_output = self.out_proj.backward(d_output)
 
         # Undo head splitting
-        d_attn_outputs = NotImplementedError
+        d_attn_outputs = self._split_heads(d_attn_output, self.num_heads)
 
         # Backpropagate through attention
-        d_q, d_k, d_v = NotImplementedError
+        d_q, d_k, d_v = self.attention.backward(d_attn_outputs)
 
         # Reduce the repeated key/value gradients back to compact heads
-        d_k = NotImplementedError
-        d_v = NotImplementedError
+        d_k = self._sum_kv_gradients(d_k)
+        d_v = self._sum_kv_gradients(d_v)
 
         # Merge head gradients
-        d_q = NotImplementedError
-        d_k = NotImplementedError
-        d_v = NotImplementedError
+        d_q = self._concat_heads(d_q)
+        d_k = self._concat_heads(d_k)
+        d_v = self._concat_heads(d_v)
 
         # Backpropagate through input projections
-        d_q = NotImplementedError
-        d_k = NotImplementedError
-        d_v = NotImplementedError
+        d_q = self.q_proj.backward(d_q)
+        d_k = self.k_proj.backward(d_k)
+        d_v = self.v_proj.backward(d_v)
 
-        raise NotImplementedError
+        return d_q, d_k, d_v
 
     def _merge_masks(
         self,
@@ -172,14 +172,25 @@ class GroupedQueryAttention:
         """
         # TODO: Implement mask merging
 
-        # Expand masks for broadcasting
-        key_mask = NotImplementedError
-        attention_mask = NotImplementedError
+        if key_padding_mask is None and attn_mask is None:
+            return None
 
-        # Combine masks
-        combined_mask = NotImplementedError
+        key_mask = None
+        attention_mask = None
 
-        raise NotImplementedError
+        if key_padding_mask is not None:
+            key_mask = key_padding_mask.astype(bool)[:, None, None, :]
+        if attn_mask is not None:
+            attention_mask = attn_mask.astype(bool)[None, None, :, :]
+
+        if key_mask is None:
+            combined_mask = attention_mask
+        elif attention_mask is None:
+            combined_mask = key_mask
+        else:
+            combined_mask = key_mask | attention_mask
+
+        return combined_mask
 
     def _split_heads(
         self,
@@ -197,11 +208,11 @@ class GroupedQueryAttention:
 
         # TODO: Implement head splitting
 
-        # Reshape and transpose for heads
-        x = NotImplementedError
-        x = NotImplementedError
+        N, X, _ = x.shape
+        x = x.reshape(N, X, num_heads, self.head_dim)
+        x = np.swapaxes(x, 1, 2)
 
-        raise NotImplementedError
+        return x
 
     def _concat_heads(self, x: np.ndarray) -> np.ndarray:
         """
@@ -214,11 +225,11 @@ class GroupedQueryAttention:
         """
         # TODO: Implement head concatenation
 
-        # Transpose and reshape
-        x = NotImplementedError
-        x = NotImplementedError
+        N, H, L, E_H = x.shape
+        x = np.swapaxes(x, 1, 2)
+        x = x.reshape(N, L, E_H * H)
 
-        raise NotImplementedError
+        return x
 
     def _repeat_kv(self, x: np.ndarray) -> np.ndarray:
         """
@@ -231,9 +242,9 @@ class GroupedQueryAttention:
         # Each head is needed num_kv_groups times
         # Think about where the copies of one head have to sit so that a
         # query head lines up with the key/value head of its own group
-        x = NotImplementedError
+        x = np.repeat(x, self.num_kv_groups, axis=1)
 
-        raise NotImplementedError
+        return x
 
     def _sum_kv_gradients(self, x: np.ndarray) -> np.ndarray:
         """
@@ -246,6 +257,7 @@ class GroupedQueryAttention:
         # This undoes _repeat_kv, and the adjoint of a repeat is a sum
         # Think about how to expose the group structure inside the head
         # dimension, and which part of it you should reduce over
-        x = NotImplementedError
+        N, _, S, E_H = x.shape
+        x = x.reshape(N, self.num_kv_heads, self.num_kv_groups, S, E_H).sum(axis=2)
 
-        raise NotImplementedError
+        return x

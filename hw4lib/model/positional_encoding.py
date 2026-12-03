@@ -23,8 +23,12 @@ class PositionalEncoding(nn.Module):
             max_len (int): The maximum length of the input sequence.
         """
         # TODO: Implement create_pe_table
-        raise NotImplementedError # Remove once implemented
-        pe = NotImplementedError
+        position = torch.arange(max_len, dtype=torch.float).unsqueeze(1)
+        div_term = torch.exp(torch.arange(0, d_model, 2, dtype=torch.float) * (-math.log(10000.0) / d_model))
+        pe = torch.zeros(max_len, d_model)
+        pe[:, 0::2] = torch.sin(position * div_term)
+        pe[:, 1::2] = torch.cos(position * div_term[: d_model // 2])
+        pe = pe.unsqueeze(0)
         # Register as buffer to save with model state
         self.register_buffer('pe', pe)
         
@@ -41,12 +45,12 @@ class PositionalEncoding(nn.Module):
         """
         # TODO: Implement forward
         # Step 1: Get sequence length from input tensor
-        seq_len = NotImplementedError
+        seq_len = x.size(1)
         # Step 2: Verify sequence length doesn't exceed maximum length, raise error if it does
         if seq_len > self.pe.size(1):
             raise ValueError(f"Sequence length {seq_len} exceeds the maximum length {self.pe.size(1)}")
         # Step 3: Add positional encodings to input
-        raise NotImplementedError # Remove once implemented
+        return x + self.pe[:, :seq_len]
 
 
 class RotaryPositionalEncoding(nn.Module):
@@ -74,15 +78,16 @@ class RotaryPositionalEncoding(nn.Module):
         self.max_len = max_len
 
         # TODO: Create one inverse frequency for each neighboring feature pair.
-        dimensions = NotImplementedError
-        inverse_frequencies = NotImplementedError
+        dimensions = torch.arange(0, head_dim, 2, dtype=torch.float32)
+        inverse_frequencies = 1.0 / (base ** (dimensions / head_dim))
 
         # TODO: Build the angle table for every supported position, then
         # register its cosine and sine as non-persistent buffers named
         # ``cos`` and ``sin``.
-        positions = NotImplementedError
-        angles = NotImplementedError
-        raise NotImplementedError  # Remove once the buffers are registered.
+        positions = torch.arange(max_len, dtype=torch.float32)
+        angles = torch.outer(positions, inverse_frequencies)
+        self.register_buffer("cos", angles.cos(), persistent=False)
+        self.register_buffer("sin", angles.sin(), persistent=False)
 
     def forward(self, x: torch.Tensor, start_pos: int = 0) -> torch.Tensor:
         """
@@ -114,10 +119,14 @@ class RotaryPositionalEncoding(nn.Module):
 
         # TODO: Select the cosine and sine rows beginning at start_pos and
         # cast them to the input dtype.
-        cos = NotImplementedError
-        sin = NotImplementedError
+        cos = self.cos[start_pos:end_pos].to(dtype=x.dtype)
+        sin = self.sin[start_pos:end_pos].to(dtype=x.dtype)
 
         # TODO: Rotate every neighboring even/odd feature pair and interleave
         # the results so the output has the same shape as x.
-        output = NotImplementedError
-        raise NotImplementedError  # Replace with ``return output``.
+        x_even = x[..., 0::2]
+        x_odd = x[..., 1::2]
+        rotated_even = x_even * cos - x_odd * sin
+        rotated_odd = x_even * sin + x_odd * cos
+        output = torch.stack((rotated_even, rotated_odd), dim=-1).flatten(-2)
+        return output
