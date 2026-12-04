@@ -25,33 +25,40 @@ class SFTDataset(Dataset):
         for record in records:
             refs = record.get("references")
             if not isinstance(refs, list) or not refs or any(not isinstance(r, str) or not r.strip() for r in refs):
-                raise ValueError("Every labeled input needs nonempty references")
+                raise ValueError("Labeled inputs need references")
             prompt = tokenizer.encode(format_webnlg_prompt(record["triples"]))
             for response in refs if expand_references else refs[:1]:
                 answer = tokenizer.encode(response)
                 if not prompt or not answer:
-                    raise ValueError("Prompt and response must contain tokens")
+                    raise ValueError("Prompt and response should contain tokens")
                 if len(prompt) + len(answer) > max_length:
-                    raise ValueError(f"Input {record['id']} exceeds context {max_length}; no text was truncated")
+                    raise ValueError("Input exceeds max length")
                 self.examples.append(self._make_example(prompt, answer))
 
     def _make_example(self, prompt, answer):
         """Return shifted input_ids and labels; supervise response and EOS only."""
         # TODO: Join prompt, response, and EOS. Shift once for next-token prediction.
         # The first response target sits at index len(prompt) - 1.
-        raise NotImplementedError("Complete _make_example")
+        tokens = torch.tensor(list(prompt) + list(answer) + [self.tokenizer.eos_id], dtype=torch.long)
+        input_ids = tokens[:-1].clone()
+        labels = tokens[1:].clone()
+        labels[:len(prompt) - 1] = -100
+        return {"input_ids": input_ids, "labels": labels}
 
     def __len__(self):
         # TODO: Return the number of prompt/response pairs.
-        raise NotImplementedError("Complete __len__")
+        return len(self.examples)
 
     def __getitem__(self, index):
         # TODO: Return one example without allowing the caller to alter stored tensors.
-        raise NotImplementedError("Complete __getitem__")
+        example = self.examples[index]
+        return {key: value.clone() for key, value in example.items()}
 
     def collate_fn(self, examples):
         """Right-pad inputs with EOS, and labels with -100 (not EOS)."""
         if not examples:
             raise ValueError("Cannot collate an empty batch")
         # TODO: Pad each field to the longest example in this batch.
-        raise NotImplementedError("Complete collate_fn")
+        input_ids = pad_sequence([e["input_ids"] for e in examples], batch_first=True, padding_value=self.tokenizer.eos_id)
+        labels = pad_sequence([e["labels"] for e in examples], batch_first=True, padding_value=-100)
+        return {"input_ids": input_ids, "labels": labels}

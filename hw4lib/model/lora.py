@@ -24,11 +24,19 @@ class LoRALinear(nn.Module):
         self.dropout = nn.Dropout(dropout)
         # TODO: Create trainable A and B on the base weight's device and dtype.
         # Initialize A, zero B, and freeze the original projection.
-        raise NotImplementedError("Complete LoRALinear.__init__")
+        self.lora_A = nn.Parameter(base.weight.new_empty(rank, base.in_features))
+        self.lora_B = nn.Parameter(base.weight.new_zeros(base.out_features, rank))
+        nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
+        for parameter in self.base.parameters():
+            parameter.requires_grad_(False)
 
     def forward(self, x):
         # TODO: Add the scaled low-rank update to the original linear output.
-        raise NotImplementedError("Complete LoRALinear.forward")
+        base_output = self.base(x)
+        low_rank_features = F.linear(self.dropout(x), self.lora_A)
+        lora_update = F.linear(low_rank_features, self.lora_B)
+        scale = self.alpha / self.rank
+        return base_output + scale * lora_update
 
 
 def inject_lora(model, *, rank, alpha, dropout, targets=("q_proj", "v_proj")):
@@ -40,8 +48,45 @@ def inject_lora(model, *, rank, alpha, dropout, targets=("q_proj", "v_proj")):
         raise ValueError("LoRA is already installed")
     # TODO: Find nn.Linear leaves whose names match targets; reject any unmatched target.
     # Build replacements before modifying the model. Freeze base parameters.
-    raise NotImplementedError("Complete inject_lora")
+    if isinstance(targets, str) or not targets or any(not isinstance(target, str) or not target for target in targets):
+        raise ValueError("targets must be a nonempty sequence of projection names")
+    targets = tuple(targets)
 
+    matches = []
+    for name, module in model.named_modules():
+        leaf_name = name.split(".")[-1]
+        if isinstance(module, nn.Linear) and leaf_name in targets:
+            matches.append((name, module))
+
+    if isinstance(targets, str) or not targets or any(
+        not isinstance(target, str) or not target for target in targets
+    ):
+        raise ValueError("targets must be a nonempty sequence of projection names")
+
+    matched_targets = {name.split(".")[-1] for name, _ in matches}
+    missing_targets = set(targets) - matched_targets
+    if missing_targets:
+        raise ValueError(f"No linear projections found for: {sorted(missing_targets)}")
+
+    replacements = []
+    for name, module in matches:
+        replacement = LoRALinear(base=module, rank=rank, alpha=alpha, dropout=dropout)
+        replacements.append((name, replacement))
+
+    for parameter in model.parameters():
+        parameter.requires_grad_(False)
+
+    for name, replacement in replacements:
+        parent_path, _, leaf_name = name.rpartition(".")
+        if parent_path == "":
+            parent = model
+        else:
+            parent = model.get_submodule(parent_path)
+        setattr(parent, leaf_name, replacement)
+        replacement.lora_A.requires_grad_(True)
+        replacement.lora_B.requires_grad_(True)
+
+    return [name for name, _ in matches]
 
 def _adapter_config(model):
     return {name: {"rank": module.rank, "alpha": module.alpha,
