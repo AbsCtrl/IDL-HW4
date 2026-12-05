@@ -214,6 +214,7 @@ class SFTTrainer(BaseTrainer):
         budget = self.config.get("generation", {}).get("max_new_tokens", 128)
         if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
             raise ValueError("not a positive integer")
+        ngram_size = self.config.get("generation", {}).get("no_repeat_ngram_size", 0)
 
         for record in records:
             prompt_ids = self.tokenizer.encode(format_webnlg_prompt(record["triples"]))
@@ -235,7 +236,7 @@ class SFTTrainer(BaseTrainer):
                 device=self.device,
                 cache_score_fn=cached_score_function,
             )
-            sequences, scores = decoder.generate_greedy(prompt)
+            sequences, scores = decoder.generate_greedy(prompt, no_repeat_ngram_size=ngram_size)
             sequence = decoder.post_process_sequence(sequences[0], self.tokenizer, start_index=len(prompt_ids))
             generated_tokens = sequence[len(prompt_ids):]
             prediction = self.tokenizer.decode(generated_tokens.tolist(), skip_special_tokens=True)

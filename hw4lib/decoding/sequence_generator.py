@@ -218,10 +218,26 @@ class SequenceGenerator:
 
         return logits
 
+    @staticmethod
+    def _block_repeated_ngrams(logits, sequences, start_index, ngram_size):
+        for row in range(sequences.size(0)):
+            generated = sequences[row, start_index:].tolist()
+            if len(generated) < ngram_size - 1:
+                continue
+            prefix = generated[len(generated) - (ngram_size - 1):]
+            banned = set()
+            for i in range(len(generated) - ngram_size + 1):
+                if generated[i:i + ngram_size - 1] == prefix:
+                    banned.add(generated[i + ngram_size - 1])
+            if banned:
+                logits[row, list(banned)] = float("-inf")
+        return logits
+
     def generate_greedy(
             self,
             x: torch.Tensor,
-            repeat_penalty: float = 1.0
+            repeat_penalty: float = 1.0,
+            no_repeat_ngram_size=0
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Generate sequences using greedy search.
@@ -240,6 +256,9 @@ class SequenceGenerator:
             raise ValueError("max_length must be >= input sequence length")
         if repeat_penalty <= 0:
             raise ValueError("repeat_penalty must be > 0")
+        if no_repeat_ngram_size < 0:
+            raise ValueError("no_repeat_ngram_size must be >= 0") 
+        prompt_length = x.size(1)
 
         # TODO: Implement greedy search.
         # When cache_score_fn is provided, prefill it with the complete prompt,
@@ -256,6 +275,8 @@ class SequenceGenerator:
 
             next_scores, cache = self._score_next(x, cache_input, cache)
             next_scores = self._apply_repeat_penalty(next_scores, x, repeat_penalty)
+            if no_repeat_ngram_size > 0:
+                next_scores = self._block_repeated_ngrams(next_scores, x, prompt_length, no_repeat_ngram_size)
             log_probs = torch.log_softmax(next_scores, dim=-1)
 
             token_scores, next_tokens = log_probs.max(dim=-1)
