@@ -295,6 +295,15 @@ class SequenceGenerator:
 
         return x, scores
 
+    @staticmethod
+    def _reorder_cache(cache, beam_indices):
+        if cache is None:
+            return None
+        return tuple(
+            (key.index_select(0, beam_indices), value.index_select(0, beam_indices))
+            for key, value in cache
+        )
+
     def generate_beam(
             self,
             x: torch.Tensor,
@@ -328,7 +337,55 @@ class SequenceGenerator:
             raise ValueError("repeat_penalty must be > 0")
 
         # TODO: Implement beam search if you choose to.
-        raise NotImplementedError
+        prompt_length = x.size(1)
+
+        beam_scores = torch.zeros(1, device=x.device)
+        finished = []
+        cache = None
+        cache_input = x
+
+        for _ in range(self.max_length - prompt_length):
+            next_scores, cache = self._score_next(x, cache_input, cache)
+            if no_repeat_ngram_size > 0:
+                next_scores = self._block_repeated_ngrams(next_scores, x, prompt_length, no_repeat_ngram_size)
+            log_probs = torch.log_softmax(next_scores.float(), dim=-1)
+
+            vocab_size = log_probs.size(-1)
+            candidate_scores = (beam_scores.unsqueeze(1) + log_probs).view(-1)
+            top_scores, top_indices = candidate_scores.topk(2 * beam_width)
+            beam_indices = top_indices // vocab_size
+            next_tokens = top_indices % vocab_size
+
+            keep_beams, keep_tokens, keep_scores = [], [], []
+            for score, beam, token in zip(top_scores.tolist(), beam_indices.tolist(), next_tokens.tolist()):
+                if token == self.tokenizer.eos_id:
+                    sequence = torch.cat([x[beam], x.new_tensor([token])])
+                    generated_length = sequence.size(0) - prompt_length
+                    finished.append((score / generated_length ** length_penalty, sequence))
+                else:
+                    keep_beams.append(beam)
+                    keep_tokens.append(token)
+                    keep_scores.append(score)
+                if len(keep_beams) == beam_width:
+                    break
+
+            if len(finished) >= beam_width:
+                break
+
+            beam_indices = torch.tensor(keep_beams, device=x.device)
+            next_tokens = torch.tensor(keep_tokens, device=x.device)
+            beam_scores = torch.tensor(keep_scores, device=x.device)
+            x = torch.cat([x[beam_indices], next_tokens.unsqueeze(1)], dim=1)
+            cache = self._reorder_cache(cache, beam_indices)
+            cache_input = next_tokens.unsqueeze(1)
+
+        if len(finished) < beam_width:
+            generated_length = max(x.size(1) - prompt_length, 1)
+            for beam in range(x.size(0)):
+                finished.append((beam_scores[beam].item() / generated_length ** length_penalty, x[beam]))
+
+        best_score, best_sequence = max(finished, key=lambda item: item[0])
+        return best_sequence.unsqueeze(0), torch.tensor([best_score], device=x.device)
 
     def generate_sample(
             self,
