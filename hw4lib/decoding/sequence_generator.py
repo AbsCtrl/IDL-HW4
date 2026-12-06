@@ -316,6 +316,8 @@ class SequenceGenerator:
         """
         # Add input validation
         x = self._prepare_input(x)
+        if x.size(0) != 1:
+            raise ValueError("batch size not 1")
         if not isinstance(beam_width, int) or isinstance(beam_width, bool):
             raise ValueError("beam_width must be an integer")
         if beam_width < 1:
@@ -324,8 +326,6 @@ class SequenceGenerator:
             raise ValueError("beam_width must not exceed the tokenizer vocabulary size")
         if self.max_length < x.size(1):
             raise ValueError("max_length must be >= input sequence length")
-        if repeat_penalty <= 0:
-            raise ValueError("repeat_penalty must be > 0")
 
         # TODO: Implement beam search if you choose to.
         prompt_length = x.size(1)
