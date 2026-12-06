@@ -304,7 +304,7 @@ class SequenceGenerator:
             for key, value in cache
         )
 
-    def generate_beam(
+    def generate_beam_norm(
             self,
             x: torch.Tensor,
             beam_width: int,

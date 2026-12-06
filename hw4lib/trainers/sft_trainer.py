@@ -239,7 +239,7 @@ class SFTTrainer(BaseTrainer):
                 cache_score_fn=cached_score_function,
             )
             if beam_width > 1:
-                sequences, scores = decoder.generate_beam(prompt, beam_width=beam_width, length_penalty=length_penalty, no_repeat_ngram_size=ngram_size)
+                sequences, scores = decoder.generate_beam_norm(prompt, beam_width=beam_width, length_penalty=length_penalty, no_repeat_ngram_size=ngram_size)
             else:
                 sequences, scores = decoder.generate_greedy(prompt, no_repeat_ngram_size=ngram_size)
             sequence = decoder.post_process_sequence(sequences[0], self.tokenizer, start_index=len(prompt_ids))
