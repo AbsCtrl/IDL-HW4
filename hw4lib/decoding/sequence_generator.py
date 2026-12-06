@@ -305,23 +305,14 @@ class SequenceGenerator:
         )
 
     def generate_beam_norm(
-            self,
-            x: torch.Tensor,
-            beam_width: int,
-            repeat_penalty: float = 1.0
+            self, 
+            x: torch.Tensor, 
+            beam_width: int = 5, 
+            length_penalty: float = 1.0,
+            no_repeat_ngram_size: int = 0
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
-        Generate sequences using beam search.
-        Args:
-            x: Input tensor of shape (batch_size, sequence_length)
-            beam_width: Number of beams to use
-            repeat_penalty: Penalty for repeated tokens
-        Returns:
-            Tuple of tensors: (sequences, scores)
-             - sequences is of shape (batch_size, beam_width, sequence_length)
-             - scores is of shape (batch_size, beam_width)
-
-        Beam search is not required or graded.
+        Generate sequences using beam search, normalized inputs.
         """
         # Add input validation
         x = self._prepare_input(x)
